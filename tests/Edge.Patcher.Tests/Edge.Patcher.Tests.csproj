@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+
+    <!-- Silence obsolete/platform warnings coming from the linked legacy sources. -->
+    <NoWarn>$(NoWarn);CS0618;CA1416;SYSLIB0011</NoWarn>
+  </PropertyGroup>
+
+  <!--
+    The production project (Edge.Patcher) targets .NET Framework 3.5 and its
+    types are declared `internal`. Rather than adding an InternalsVisibleTo to
+    the shipping assembly, we link the individual source files into this test
+    assembly so the internal members are directly reachable from the tests.
+    Program.cs is intentionally excluded: it only contains the console entry
+    point and a large static data table, no independently unit-testable logic.
+  -->
+  <ItemGroup>
+    <Compile Include="..\..\Helpers.cs" Link="Sources\Helpers.cs" />
+    <Compile Include="..\..\Models.cs" Link="Sources\Models.cs" />
+    <Compile Include="..\..\BinaryFileSearch.cs" Link="Sources\BinaryFileSearch.cs" />
+    <Compile Include="..\..\PeHeaderReader.cs" Link="Sources\PeHeaderReader.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.6.0" />
+    <PackageReference Include="xunit" Version="2.4.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.4.5">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="coverlet.collector" Version="6.0.0">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+</Project>
