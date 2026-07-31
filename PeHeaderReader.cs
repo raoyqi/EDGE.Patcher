@@ -404,6 +404,10 @@ namespace Edge.Patcher
 		/// Image Section headers. Number of sections is in the file header.
 		/// </summary>
 		private IMAGE_SECTION_HEADER[] _imageSectionHeaders;
+		/// <summary>
+		/// Path of the PE file being read. Used for diagnostics.
+		/// </summary>
+		private readonly string _filePath;
 
 		#endregion Private Fields
 
@@ -411,6 +415,7 @@ namespace Edge.Patcher
 
 		public PeHeaderReader(string filePath)
 		{
+			_filePath = filePath;
 			// Read in the DLL or EXE and get the timestamp
 			using (FileStream stream = new FileStream(filePath, FileMode.Open, FileAccess.Read))
 			{
@@ -518,7 +523,8 @@ namespace Edge.Patcher
 				}
 			}
 
-			throw new Exception("Section not found");
+			throw new InvalidDataException(string.Format(
+				"No section contains virtual address 0x{0:X} in '{1}'.", data.VirtualAddress, _filePath));
 		}
 
 		private void ReadImportSection(IMAGE_DATA_DIRECTORY dataDirectory, BinaryReader reader)
@@ -549,7 +555,8 @@ namespace Edge.Patcher
 			}
 			catch (Exception ex)
 			{
-				Console.WriteLine("Exception in ReadImportSection: {0}", ex.Message);
+				throw new InvalidDataException(string.Format(
+					"Failed to read the import section of '{0}'.", _filePath), ex);
 			}
 		}
 
@@ -581,7 +588,8 @@ namespace Edge.Patcher
 			}
 			catch (Exception ex)
 			{
-				Console.WriteLine("Exception in ReadDelayLoadSection: {0}", ex.Message);
+				throw new InvalidDataException(string.Format(
+					"Failed to read the delay-load import section of '{0}'.", _filePath), ex);
 			}
 		}
 
@@ -605,7 +613,7 @@ namespace Edge.Patcher
 					newname[name.Length] = b;
 					name = newname;
 				}
-				names.Add(Encoding.ASCII.GetString(name).ToLowerInvariant(), fileOffset);
+				names[Encoding.ASCII.GetString(name).ToLowerInvariant()] = fileOffset;
 			}
 		}
 

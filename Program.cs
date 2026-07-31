@@ -70,6 +70,12 @@ namespace Edge.Patcher
 				rootFolder += Path.DirectorySeparatorChar;
 			}
 
+			if (!Directory.Exists(rootFolder))
+			{
+				Console.Error.WriteLine("Error: target folder '{0}' does not exist.", rootFolder);
+				return 2;
+			}
+
 			var updateType = UpdateType.None;
 			var updateTypeArg = args.Skip(1).FirstOrDefault();
 			bool without_scan_apims_libs = false;
@@ -89,18 +95,26 @@ namespace Edge.Patcher
 			if (string.Equals(updateTypeArg, "-wo", StringComparison.OrdinalIgnoreCase))
 				without_scan_apims_libs = true;
 
+			if (!string.IsNullOrEmpty(updateTypeArg)
+				&& updateType == UpdateType.None
+				&& !string.Equals(updateTypeArg, "-wo", StringComparison.OrdinalIgnoreCase))
+			{
+				Console.Error.WriteLine("Warning: unrecognized argument '{0}'. Expected -all, -ntp or -ref; running in scan-only mode.", updateTypeArg);
+			}
+
+			int patchErrors;
 			try
 			{
-				ScanAndPatch(rootFolder, updateType);
+				patchErrors = ScanAndPatch(rootFolder, updateType);
 			}
 			catch (Exception ex)
 			{
 				var hrCode = Marshal.GetHRForException(ex);
 				if (hrCode != 0)
 				{
-					Console.WriteLine("HResult - 0x{0:x}", hrCode);
+					Console.Error.WriteLine("HResult - 0x{0:x}", hrCode);
 				}
-				Console.WriteLine(ex.ToString());
+				Console.Error.WriteLine(ex.ToString());
 				return hrCode == 0 ? 1 : hrCode;
 			}
 
@@ -109,87 +123,125 @@ namespace Edge.Patcher
             {
 				var extensions = new[] { ".exe", ".dll" };
 
-				Verify_APIMSLibs_status(rootFolder, extensions);
+				try
+				{
+					Verify_APIMSLibs_status(rootFolder, extensions);
+				}
+				catch (Exception ex)
+				{
+					Console.Error.WriteLine("Warning: failed to verify API-MS libraries: {0}", ex.Message);
+				}
             }
+
+			if (patchErrors > 0)
+			{
+				Console.Error.WriteLine("Completed with {0} target file(s) failing to patch.", patchErrors);
+				return 1;
+			}
+
 			return 0;
 		}
 
-		private static void ScanAndPatch(string rootFolder, UpdateType updateType)
+		private static int ScanAndPatch(string rootFolder, UpdateType updateType)
 		{
 			Console.WriteLine("Scanning {0}", rootFolder);
 			var extensions = new[] { ".exe", ".dll" };
+			int errorCount = 0;
 
 			foreach (var file in files)
 			{
 				var actualFiles = Directory.GetFiles(rootFolder, file.FileName, SearchOption.AllDirectories)
-					.Where(x => extensions.Contains(Path.GetExtension(x)));
+					.Where(x => extensions.Contains(Path.GetExtension(x)))
+					.ToList();
+
+				if (actualFiles.Count == 0)
+				{
+					Console.WriteLine("Target {0} not found under {1}, skipping.", file.FileName, rootFolder);
+					continue;
+				}
+
 				foreach (var actualFile in actualFiles)
 				{
-					Console.WriteLine("Found file {0}", rootFolder.GetRelativePath(actualFile));
-					var pe = new PeHeaderReader(actualFile);
-
-					if ((updateType & UpdateType.References) == UpdateType.References || updateType == UpdateType.None)
+					try
 					{
-						foreach (var import in pe.ImportName2FileOffset.Where(x => file.Imports.ContainsFile(x.Key)))
-						{
-							Console.WriteLine("  Import - {0} at 0x{1:X}", import.Key, import.Value);
-							if (file.Imports.ContainsKey(import.Key))
-							{
-								PatchFile(updateType, actualFile, import.Value, Encoding.ASCII.GetBytes(file.Imports[import.Key]));
-							}
-						}
-
-						foreach (var import in pe.DelayLoadName2FileOffset.Where(x => file.DelayImports.ContainsFile(x.Key)))
-						{
-							Console.WriteLine("  Delay Import - {0} at 0x{1:X}", import.Key, import.Value);
-							if (file.DelayImports.ContainsKey(import.Key))
-							{
-								PatchFile(updateType, actualFile, import.Value, Encoding.ASCII.GetBytes(file.DelayImports[import.Key]));
-							}
-						}
-
-						long fileOffset;
-						if (file.NullifyCertificateTable)
-						{
-							fileOffset = pe.OptionalHeaderField2FileOffset("CertificateTable");
-							Console.WriteLine("  NullifyCertificateTable - at 0x{0:X}", fileOffset);
-							PatchFile(updateType, actualFile, fileOffset, new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 });
-						}
-
-						fileOffset = pe.OptionalHeaderField2FileOffset("MajorOperatingSystemVersion");
-						Console.WriteLine("  OS Version - at 0x{0:x}", fileOffset);
-						PatchFile(updateType, actualFile, fileOffset, new byte[] { 05, 00, 02, 00 });
-
-						fileOffset = pe.OptionalHeaderField2FileOffset("MajorSubsystemVersion");
-						Console.WriteLine("  Subsystem Version - at 0x{0:x}", fileOffset);
-						PatchFile(updateType, actualFile, fileOffset, new byte[] { 05, 00, 02, 00 });
+						PatchTarget(file, actualFile, rootFolder, updateType);
 					}
-
-					var bfs = new BinaryFileSearch(actualFile);
-					var binaries = updateType == UpdateType.None 
-						? file.Binary
-						: file.Binary.Where(x => (x.Value.UpdateType & updateType) != UpdateType.None).ToDictionary(x => x.Key, x => x.Value);
-
-					var archType = pe.Is32BitHeader ? ArchTypeE.x86 : ArchTypeE.x64;
-					binaries = binaries
-						.Where(x => x.Value.ArchType == ArchTypeE.Both || x.Value.ArchType == archType)
-						.ToDictionary(x => x.Key, x => x.Value);
-
-					var byteReferences = bfs.FindReferences(binaries);
-					var padding = byteReferences.Any() ? byteReferences.Max(x => x.Key.Length) : 0;
-					foreach (var import in byteReferences)
+					catch (Exception ex)
 					{
-						Console.WriteLine("  Bytes - {0} at 0x{1:X}", import.Key.PadRight(padding), import.Value);
-						if (file.Binary.ContainsKey(import.Key))
-						{
-							PatchFile(updateType, actualFile, import.Value, file.Binary[import.Key].Value);
-						}
+						errorCount++;
+						Console.Error.WriteLine("Error patching {0}: {1}", actualFile, ex.Message);
 					}
-					Console.WriteLine("  Found {0} out of {1} binary references", byteReferences.Count, binaries.Count);
-
-					Console.WriteLine();
 				}
 			}
+
+			return errorCount;
+		}
+
+		private static void PatchTarget(ReplaceItem file, string actualFile, string rootFolder, UpdateType updateType)
+		{
+			Console.WriteLine("Found file {0}", rootFolder.GetRelativePath(actualFile));
+			var pe = new PeHeaderReader(actualFile);
+
+			if ((updateType & UpdateType.References) == UpdateType.References || updateType == UpdateType.None)
+			{
+				foreach (var import in pe.ImportName2FileOffset.Where(x => file.Imports.ContainsFile(x.Key)))
+				{
+					Console.WriteLine("  Import - {0} at 0x{1:X}", import.Key, import.Value);
+					if (file.Imports.ContainsKey(import.Key))
+					{
+						PatchFile(updateType, actualFile, import.Value, Encoding.ASCII.GetBytes(file.Imports[import.Key]));
+					}
+				}
+
+				foreach (var import in pe.DelayLoadName2FileOffset.Where(x => file.DelayImports.ContainsFile(x.Key)))
+				{
+					Console.WriteLine("  Delay Import - {0} at 0x{1:X}", import.Key, import.Value);
+					if (file.DelayImports.ContainsKey(import.Key))
+					{
+						PatchFile(updateType, actualFile, import.Value, Encoding.ASCII.GetBytes(file.DelayImports[import.Key]));
+					}
+				}
+
+				long fileOffset;
+				if (file.NullifyCertificateTable)
+				{
+					fileOffset = pe.OptionalHeaderField2FileOffset("CertificateTable");
+					Console.WriteLine("  NullifyCertificateTable - at 0x{0:X}", fileOffset);
+					PatchFile(updateType, actualFile, fileOffset, new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 });
+				}
+
+				fileOffset = pe.OptionalHeaderField2FileOffset("MajorOperatingSystemVersion");
+				Console.WriteLine("  OS Version - at 0x{0:x}", fileOffset);
+				PatchFile(updateType, actualFile, fileOffset, new byte[] { 05, 00, 02, 00 });
+
+				fileOffset = pe.OptionalHeaderField2FileOffset("MajorSubsystemVersion");
+				Console.WriteLine("  Subsystem Version - at 0x{0:x}", fileOffset);
+				PatchFile(updateType, actualFile, fileOffset, new byte[] { 05, 00, 02, 00 });
+			}
+
+			var bfs = new BinaryFileSearch(actualFile);
+			var binaries = updateType == UpdateType.None 
+				? file.Binary
+				: file.Binary.Where(x => (x.Value.UpdateType & updateType) != UpdateType.None).ToDictionary(x => x.Key, x => x.Value);
+
+			var archType = pe.Is32BitHeader ? ArchTypeE.x86 : ArchTypeE.x64;
+			binaries = binaries
+				.Where(x => x.Value.ArchType == ArchTypeE.Both || x.Value.ArchType == archType)
+				.ToDictionary(x => x.Key, x => x.Value);
+
+			var byteReferences = bfs.FindReferences(binaries);
+			var padding = byteReferences.Any() ? byteReferences.Max(x => x.Key.Length) : 0;
+			foreach (var import in byteReferences)
+			{
+				Console.WriteLine("  Bytes - {0} at 0x{1:X}", import.Key.PadRight(padding), import.Value);
+				if (file.Binary.ContainsKey(import.Key))
+				{
+					PatchFile(updateType, actualFile, import.Value, file.Binary[import.Key].Value);
+				}
+			}
+			Console.WriteLine("  Found {0} out of {1} binary references", byteReferences.Count, binaries.Count);
+
+			Console.WriteLine();
 		}
 
 		private static void PatchFile(UpdateType updateType, string filePath, long fileOffset, byte[] replacement)
@@ -202,6 +254,13 @@ namespace Edge.Patcher
 			int updatedBytes = 0;
 			using (FileStream stream = new FileStream(filePath, FileMode.Open, FileAccess.Write))
 			{
+				if (fileOffset < 0 || fileOffset + replacement.Length > stream.Length)
+				{
+					throw new InvalidOperationException(string.Format(
+						"Refusing to patch {0}: offset 0x{1:X} with {2} byte(s) is outside the file (length {3}).",
+						filePath, fileOffset, replacement.Length, stream.Length));
+				}
+
 				for (int i = 0; i < replacement.Length; i++)
 				{
 					stream.Seek(fileOffset + i, SeekOrigin.Begin);
