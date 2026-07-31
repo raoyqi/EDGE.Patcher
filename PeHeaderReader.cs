@@ -523,37 +523,18 @@ namespace Edge.Patcher
 
 		private void ReadImportSection(IMAGE_DATA_DIRECTORY dataDirectory, BinaryReader reader)
 		{
-			if (dataDirectory.VirtualAddress == 0)
-			{
-				return;
-			}
-
-			try
-			{
-				var sectionHeader = DataToSection(dataDirectory);
-
-				reader.BaseStream.Seek(RVAtoFileOffset(sectionHeader, dataDirectory.VirtualAddress), SeekOrigin.Begin);
-				var nameRVAs = new List<uint>();
-				while (true)
-				{
-					IMAGE_IMPORT_DIRECTORY_TABLE item = FromBinaryReader<IMAGE_IMPORT_DIRECTORY_TABLE>(reader);
-					if (item.ImportLookupTableRVA == 0)
-					{
-						break;
-					}
-
-					nameRVAs.Add(item.NameRVA);
-				}
-
-				ReadNames(ImportName2FileOffset, nameRVAs, sectionHeader, reader);
-			}
-			catch (Exception ex)
-			{
-				Console.WriteLine("Exception in ReadImportSection: {0}", ex.Message);
-			}
+			ReadNameRvaSection<IMAGE_IMPORT_DIRECTORY_TABLE>(dataDirectory, reader, ImportName2FileOffset,
+				item => item.ImportLookupTableRVA == 0, item => item.NameRVA, "ReadImportSection");
 		}
 
 		private void ReadDelayLoadSection(IMAGE_DATA_DIRECTORY dataDirectory, BinaryReader reader)
+		{
+			ReadNameRvaSection<IMAGE_DELAY_LOAD_DIRECTORY_TABLE>(dataDirectory, reader, DelayLoadName2FileOffset,
+				item => item.ImportAddressTableRVA == 0, item => item.NameRVA, "ReadDelayLoadSection");
+		}
+
+		private void ReadNameRvaSection<T>(IMAGE_DATA_DIRECTORY dataDirectory, BinaryReader reader,
+			Dictionary<string, long> names, Func<T, bool> isTerminator, Func<T, uint> nameRvaSelector, string sectionName)
 		{
 			if (dataDirectory.VirtualAddress == 0)
 			{
@@ -568,20 +549,20 @@ namespace Edge.Patcher
 				var nameRVAs = new List<uint>();
 				while (true)
 				{
-					var item = FromBinaryReader<IMAGE_DELAY_LOAD_DIRECTORY_TABLE>(reader);
-					if (item.ImportAddressTableRVA == 0)
+					T item = FromBinaryReader<T>(reader);
+					if (isTerminator(item))
 					{
 						break;
 					}
 
-					nameRVAs.Add(item.NameRVA);
+					nameRVAs.Add(nameRvaSelector(item));
 				}
 
-				ReadNames(DelayLoadName2FileOffset, nameRVAs, sectionHeader, reader);
+				ReadNames(names, nameRVAs, sectionHeader, reader);
 			}
 			catch (Exception ex)
 			{
-				Console.WriteLine("Exception in ReadDelayLoadSection: {0}", ex.Message);
+				Console.WriteLine("Exception in {0}: {1}", sectionName, ex.Message);
 			}
 		}
 

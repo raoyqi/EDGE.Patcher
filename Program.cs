@@ -107,9 +107,7 @@ namespace Edge.Patcher
 			//(ELF) add
 			if (!without_scan_apims_libs)
             {
-				var extensions = new[] { ".exe", ".dll" };
-
-				Verify_APIMSLibs_status(rootFolder, extensions);
+				Verify_APIMSLibs_status(rootFolder);
             }
 			return 0;
 		}
@@ -117,12 +115,10 @@ namespace Edge.Patcher
 		private static void ScanAndPatch(string rootFolder, UpdateType updateType)
 		{
 			Console.WriteLine("Scanning {0}", rootFolder);
-			var extensions = new[] { ".exe", ".dll" };
 
 			foreach (var file in files)
 			{
-				var actualFiles = Directory.GetFiles(rootFolder, file.FileName, SearchOption.AllDirectories)
-					.Where(x => extensions.Contains(Path.GetExtension(x)));
+				var actualFiles = Helpers.EnumeratePeFiles(rootFolder, file.FileName);
 				foreach (var actualFile in actualFiles)
 				{
 					Console.WriteLine("Found file {0}", rootFolder.GetRelativePath(actualFile));
@@ -1696,7 +1692,7 @@ namespace Edge.Patcher
 
 			// (ELF) add
 		//https://github.com/Blaukovitch/API-MS-WIN_XP
-		private static bool Verify_APIMSLibs_status(string rootFolder, string[] exten)
+		private static bool Verify_APIMSLibs_status(string rootFolder)
         {
 			bool verify_result = true;
 			var i = 0;
@@ -1704,8 +1700,7 @@ namespace Edge.Patcher
 			var select_char = @"√";
 			foreach (var APIMS_item in APIMSLib_List)
 			{
-				var actualFiles = Directory.GetFiles(rootFolder, APIMS_item, SearchOption.AllDirectories)
-						.Where(x => exten.Contains(Path.GetExtension(x)));
+				var actualFiles = Helpers.EnumeratePeFiles(rootFolder, APIMS_item);
 
 				if (actualFiles.Count() == 0)
 				{

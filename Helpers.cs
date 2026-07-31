@@ -8,6 +8,15 @@ namespace Edge.Patcher
 {
 	internal static class Helpers
 	{
+		// PE COFF binaries scanned/patched by the tool.
+		internal static readonly string[] PeFileExtensions = { ".exe", ".dll" };
+
+		internal static IEnumerable<string> EnumeratePeFiles(string rootFolder, string searchPattern)
+		{
+			return Directory.GetFiles(rootFolder, searchPattern, SearchOption.AllDirectories)
+				.Where(x => PeFileExtensions.Contains(Path.GetExtension(x)));
+		}
+
 		internal static string GetRelativePath(this string fromPath, string toPath)
 		{
 			if (string.IsNullOrEmpty(fromPath))
